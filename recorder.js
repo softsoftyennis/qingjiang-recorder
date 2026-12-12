@@ -16,13 +16,77 @@ $('sidePreset').onclick=()=>{state.rects={slide:{x:24,y:105,w:900,h:506.25},came
 function shapeCamera(){const r=state.rects.camera;r.h=$('shape').value==='circle'?r.w:r.w*.75;if(r.h>720){r.h=720;r.w=$('shape').value==='circle'?720:960}fitRect(r)}
 $('shape').onchange=()=>{shapeCamera();updateSelection();saveLayout()};for(const id of ['beauty','mirror','background'])$(id).onchange=saveLayout;
 function point(e){const b=$('stage').getBoundingClientRect();return{x:(e.clientX-b.left)/b.width*1280,y:(e.clientY-b.top)/b.height*720}}
+// Use the same 1280 × 720 logical coordinates as the slide and camera.
+const stage = $('stage'), laserBtn = $('laserBtn');
+let laserPosition = null;
+function hideLaser() {
+  laserPosition = null;
+  stage.classList.remove('pointing');
+}
+function trackLaser(e) {
+  if (!e.isPrimary || laserBtn.getAttribute('aria-pressed') !== 'true' ||
+      e.target === $('resizeHandle') || state.drag) {
+    hideLaser();
+    return;
+  }
+  const p = point(e);
+  if (p.x < 0 || p.x > 1280 || p.y < 0 || p.y > 720) {
+    hideLaser();
+    return;
+  }
+  laserPosition = p;
+  stage.classList.add('pointing');
+}
+laserBtn.onclick = () => {
+  const enabled = laserBtn.getAttribute('aria-pressed') !== 'true';
+  laserBtn.setAttribute('aria-pressed', String(enabled));
+  $('laserStatus').textContent = enabled ? '开' : '关';
+  if (!enabled) hideLaser();
+};
+stage.addEventListener('pointerenter', trackLaser);
+stage.addEventListener('pointermove', trackLaser);
+stage.addEventListener('pointerdown', e => {
+  if ($('locked').checked) trackLaser(e);
+  else hideLaser();
+});
+stage.addEventListener('pointerup', e => {
+  if (e.pointerType === 'touch') hideLaser();
+  else trackLaser(e);
+});
+stage.addEventListener('pointerleave', hideLaser);
+stage.addEventListener('pointercancel', hideLaser);
+window.addEventListener('blur', hideLaser);
+window.addEventListener('resize', hideLaser);
+window.addEventListener('scroll', hideLaser);
+document.addEventListener('visibilitychange', hideLaser);
+
+function drawLaser() {
+  if (!laserPosition || state.drag) return;
+  const {x, y} = laserPosition;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, 17, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 38, 62, 0.20)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x, y, 6, 0, Math.PI * 2);
+  ctx.fillStyle = '#ff183b';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#fff';
+  ctx.stroke();
+  ctx.restore();
+}
 function inside(p,r){return p.x>=r.x&&p.y>=r.y&&p.x<=r.x+r.w&&p.y<=r.y+r.h}
 $('stage').onpointerdown=e=>{if($('locked').checked)return;let p=point(e),resizing=e.target===$('resizeHandle');if(!resizing){if(inside(p,state.rects.camera))select('camera');else if(inside(p,state.rects.slide))select('slide');else return}const r=state.rects[state.selected];state.drag={p,r:{...r},resizing};$('stage').setPointerCapture(e.pointerId);e.preventDefault()};
 $('stage').onpointermove=e=>{if(!state.drag)return;const p=point(e),d=state.drag,r=state.rects[state.selected];if(d.resizing){Object.assign(r,d.r);resize(r,d.r.w+p.x-d.p.x)}else{r.x=clamp(d.r.x+p.x-d.p.x,0,1280-r.w);r.y=clamp(d.r.y+p.y-d.p.y,0,720-r.h)}updateSelection()};
 function endDrag(){if(state.drag)saveLayout();state.drag=null}$('stage').onpointerup=endDrag;$('stage').onpointercancel=endDrag;
 function drawFit(source,r,cover=false){const sw=source.videoWidth||source.naturalWidth,sh=source.videoHeight||source.naturalHeight;if(!sw||!sh)return;const scale=cover?Math.max(r.w/sw,r.h/sh):Math.min(r.w/sw,r.h/sh);const w=sw*scale,h=sh*scale;ctx.drawImage(source,r.x+(r.w-w)/2,r.y+(r.h-h)/2,w,h)}
 function placeholder(r,title,detail){ctx.fillStyle='#243246';ctx.fillRect(r.x,r.y,r.w,r.h);ctx.textAlign='center';ctx.fillStyle='#c4d1e6';ctx.font=`${Math.min(28,r.w/12)}px sans-serif`;ctx.fillText(title,r.x+r.w/2,r.y+r.h/2-8);ctx.fillStyle='#7f94b2';ctx.font=`${Math.min(16,r.w/20)}px sans-serif`;ctx.fillText(detail,r.x+r.w/2,r.y+r.h/2+25)}
-function draw(){ctx.setTransform(canvas.width/1280,0,0,canvas.height/720,0,0);ctx.fillStyle=$('background').value;ctx.fillRect(0,0,1280,720);const s=state.rects.slide,r=state.rects.camera;if(state.mode==='screen'&&$('screen').videoWidth)drawFit($('screen'),s);else if(state.image)drawFit(state.image,s);else placeholder(s,'导入你的课件','PPT / PDF / 图片');ctx.save();ctx.beginPath();if($('shape').value==='circle')ctx.arc(r.x+r.w/2,r.y+r.h/2,r.w/2,0,Math.PI*2);else ctx.roundRect(r.x,r.y,r.w,r.h,16);ctx.clip();if(state.cs&&$('cam').videoWidth){if($('mirror').checked){ctx.translate(2*r.x+r.w,0);ctx.scale(-1,1)}ctx.filter=$('beauty').checked?'brightness(1.09) contrast(.96) saturate(1.06) blur(0.7px)':'none';drawFit($('cam'),r,true)}else placeholder(r,'讲师人像','开启摄像头');ctx.restore();if(state.analyser){const data=new Uint8Array(state.analyser.fftSize);state.analyser.getByteTimeDomainData(data);let sum=0;for(const v of data)sum+=(v-128)**2;$('audioMeter').value=Math.min(1,Math.sqrt(sum/data.length)/40)}if(state.recording){const secs=Math.floor((performance.now()-state.started)/1000);$('timer').textContent=String(Math.floor(secs/60)).padStart(2,'0')+':'+String(secs%60).padStart(2,'0')}requestAnimationFrame(draw)}
+function draw(){ctx.setTransform(canvas.width/1280,0,0,canvas.height/720,0,0);ctx.fillStyle=$('background').value;ctx.fillRect(0,0,1280,720);const s=state.rects.slide,r=state.rects.camera;if(state.mode==='screen'&&$('screen').videoWidth)drawFit($('screen'),s);else if(state.image)drawFit(state.image,s);else placeholder(s,'导入你的课件','PPT / PDF / 图片');ctx.save();ctx.beginPath();if($('shape').value==='circle')ctx.arc(r.x+r.w/2,r.y+r.h/2,r.w/2,0,Math.PI*2);else ctx.roundRect(r.x,r.y,r.w,r.h,16);ctx.clip();if(state.cs&&$('cam').videoWidth){if($('mirror').checked){ctx.translate(2*r.x+r.w,0);ctx.scale(-1,1)}ctx.filter=$('beauty').checked?'brightness(1.09) contrast(.96) saturate(1.06) blur(0.7px)':'none';drawFit($('cam'),r,true)}else placeholder(r,'讲师人像','开启摄像头');ctx.restore();
+  // Draw last, outside the camera clip and mirror transform, into the captured canvas.
+  drawLaser();
+  if(state.analyser){const data=new Uint8Array(state.analyser.fftSize);state.analyser.getByteTimeDomainData(data);let sum=0;for(const v of data)sum+=(v-128)**2;$('audioMeter').value=Math.min(1,Math.sqrt(sum/data.length)/40)}if(state.recording){const secs=Math.floor((performance.now()-state.started)/1000);$('timer').textContent=String(Math.floor(secs/60)).padStart(2,'0')+':'+String(secs%60).padStart(2,'0')}requestAnimationFrame(draw)}
 function stopStream(stream){stream?.getTracks().forEach(t=>t.stop())}
 async function attach(id,stream){const v=$(id);v.srcObject=stream;await v.play();if(!v.videoWidth)await new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(Error('视频未启动，请检查设备权限')),10000);v.onloadeddata=()=>{clearTimeout(t);resolve()}})}
 async function audioSetup(){if(!state.ac||state.ac.state==='closed')state.ac=new AudioContext();await state.ac.resume();if(state.monitor)state.monitor.disconnect();state.monitor=state.ac.createMediaStreamSource(state.cs);state.analyser=state.ac.createAnalyser();state.analyser.fftSize=256;state.monitor.connect(state.analyser)}
@@ -42,7 +106,7 @@ $('fullscreenBtn').onclick=()=>{document.body.classList.toggle('focus');$('fulls
 function addDownload(blob,name,label){const url=URL.createObjectURL(blob);state.downloadURLs.push(url);const a=document.createElement('a');a.href=url;a.download=name;a.textContent=label;$('downloads').append(a);return a}
 async function exportVideo(blob,profile=$('compression').value){state.busy=true;controls();message('正在本机压缩并生成 MP4，请保持页面打开；长视频需要一些时间…');try{const response=await fetch('/convert?profile='+encodeURIComponent(profile),{method:'POST',headers:{'Content-Type':blob.type},body:blob});if(!response.ok){let detail='转换服务返回 '+response.status;try{detail=(await response.json()).error||detail}catch{}throw Error(detail)}const mp4=await response.blob();addDownload(mp4,'轻讲-'+new Date().toISOString().replace(/[:.]/g,'-')+'.mp4','下载 MP4 / 再次下载').click();message('MP4 已生成：'+(mp4.size/1000000).toFixed(1)+' MB。可在浏览器下载列表中查看。')}catch(e){message('MP4 转换失败。原始录像已保留，请下载备份或重试：'+e.message,true);addDownload(blob,'轻讲-原始录像.'+(blob.type.includes('mp4')?'mp4':blob.type.includes('quicktime')?'mov':'webm'),'下载原始录像备份');const retry=document.createElement('button');retry.textContent='重试生成 MP4';retry.onclick=()=>{retry.remove();exportVideo(blob,profile)};$('downloads').append(retry)}finally{state.busy=false;controls()}}
 function stopRecording(){if(!state.recording)return;state.recording=false;state.busy=true;controls();state.rec.stop();$('liveBadge').textContent='正在生成影片';$('liveBadge').classList.remove('recording')}
-$('startBtn').onclick=async()=>{state.busy=true;controls();try{if(!(state.mode==='slides'&&state.image)&&!(state.mode==='screen'&&state.ss?.getVideoTracks()[0]?.readyState==='live'))throw Error('请先导入课件、图片，或分享一个窗口');if(!state.cs?.getVideoTracks().some(t=>t.readyState==='live')||!state.cs?.getAudioTracks().some(t=>t.readyState==='live'))throw Error('请先开启摄像头与麦克风');if(!window.MediaRecorder)throw Error('请使用 Chrome 打开录制器');canvas.width=+$('quality').value;canvas.height=canvas.width*9/16;await state.ac.resume();const dest=state.ac.createMediaStreamDestination(),sources=[];for(const stream of [state.cs,state.mode==='screen'?state.ss:null])if(stream?.getAudioTracks().length){const source=state.ac.createMediaStreamSource(stream);source.connect(dest);sources.push(source)}const capture=canvas.captureStream(25);const stream=new MediaStream([...capture.getVideoTracks(),...dest.stream.getAudioTracks()]);state.output=stream;const mime=['video/webm;codecs=vp8,opus','video/webm;codecs=vp9,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m));if(!mime)throw Error('浏览器不支持录像，请使用 Chrome');const rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:canvas.width===1920?4000000:2500000,audioBitsPerSecond:128000});state.rec=rec;state.chunks=[];rec.ondataavailable=e=>{if(e.data.size)state.chunks.push(e.data)};rec.onerror=e=>{message('录制出错：'+e.error?.message,true);if(state.recording)stopRecording()};rec.onstop=async()=>{state.recording=false;stopStream(state.output);sources.forEach(s=>s.disconnect());dest.disconnect();try{await state.wake?.release()}catch{}state.wake=null;const blob=new Blob(state.chunks,{type:mime});state.chunks=[];if(blob.size)await exportVideo(blob);else{state.busy=false;controls();message('录像为空，请检查预览后重试',true)}$('liveBadge').textContent='排版预览'};for(const u of state.downloadURLs)URL.revokeObjectURL(u);state.downloadURLs=[];$('downloads').replaceChildren();$('locked').checked=true;updateSelection();rec.start(1000);state.started=performance.now();state.recording=true;try{state.wake=await navigator.wakeLock?.request('screen')}catch{}$('liveBadge').textContent='● 正在录制';$('liveBadge').classList.add('recording');message('正在录制。可用缩略图或 ← → 翻页；预览与影片画面一致。')}catch(e){stopStream(state.output);message(e.message,true)}finally{state.busy=false;controls()}};
+$('startBtn').onclick=async()=>{state.busy=true;controls();try{if(!(state.mode==='slides'&&state.image)&&!(state.mode==='screen'&&state.ss?.getVideoTracks()[0]?.readyState==='live'))throw Error('请先导入课件、图片，或分享一个窗口');if(!state.cs?.getVideoTracks().some(t=>t.readyState==='live')||!state.cs?.getAudioTracks().some(t=>t.readyState==='live'))throw Error('请先开启摄像头与麦克风');if(!window.MediaRecorder)throw Error('请使用 Chrome 打开录制器');canvas.width=+$('quality').value;canvas.height=canvas.width*9/16;await state.ac.resume();const dest=state.ac.createMediaStreamDestination(),sources=[];for(const stream of [state.cs,state.mode==='screen'?state.ss:null])if(stream?.getAudioTracks().length){const source=state.ac.createMediaStreamSource(stream);source.connect(dest);sources.push(source)}const capture=canvas.captureStream(25);const stream=new MediaStream([...capture.getVideoTracks(),...dest.stream.getAudioTracks()]);state.output=stream;const mime=['video/webm;codecs=vp8,opus','video/webm;codecs=vp9,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m));if(!mime)throw Error('浏览器不支持录像，请使用 Chrome');const rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:canvas.width===1920?4000000:2500000,audioBitsPerSecond:128000});state.rec=rec;state.chunks=[];rec.ondataavailable=e=>{if(e.data.size)state.chunks.push(e.data)};rec.onerror=e=>{message('录制出错：'+e.error?.message,true);if(state.recording)stopRecording()};rec.onstop=async()=>{state.recording=false;stopStream(state.output);sources.forEach(s=>s.disconnect());dest.disconnect();try{await state.wake?.release()}catch{}state.wake=null;const blob=new Blob(state.chunks,{type:mime});state.chunks=[];if(blob.size)await exportVideo(blob);else{state.busy=false;controls();message('录像为空，请检查预览后重试',true)}$('liveBadge').textContent='排版预览'};for(const u of state.downloadURLs)URL.revokeObjectURL(u);state.downloadURLs=[];$('downloads').replaceChildren();$('locked').checked=true;updateSelection();rec.start(1000);state.started=performance.now();state.recording=true;try{state.wake=await navigator.wakeLock?.request('screen')}catch{}$('liveBadge').textContent='● 正在录制';$('liveBadge').classList.add('recording');message('正在录制。可用 ← → 翻页。开启讲解光标后，在预览区移动鼠标即可指示重点。')}catch(e){stopStream(state.output);message(e.message,true)}finally{state.busy=false;controls()}};
 $('stopBtn').onclick=stopRecording;
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&state.recording)message('请返回此页，浏览器隐藏页面可能导致视频画面暂停。',true)});
 window.addEventListener('beforeunload',e=>{if(state.recording||state.busy){e.preventDefault();e.returnValue=''}});
