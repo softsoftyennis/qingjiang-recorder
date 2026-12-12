@@ -10,8 +10,16 @@ def executable(name):
     if name == 'soffice':
         choices.extend(['/Applications/LibreOffice.app/Contents/MacOS/soffice',
             str(Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'LibreOffice/program/soffice.exe')])
+    if sys.platform == 'darwin':
+        runtime = Path.home() / '.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override'
+        choices.append(runtime / name)
     for value in choices:
-        if value and Path(value).is_file(): return value
+        if value and Path(value).is_file() and os.access(value, os.X_OK):
+            return str(value)
+    if name == 'soffice':
+        raise ValueError('导入 PPT 需要 LibreOffice。请安装后重试，或将课件导出为 PDF 再导入。')
+    if name in ('pdfinfo', 'pdftoppm'):
+        raise ValueError('导入课件需要 Poppler。请按 README 安装，并确认 pdfinfo 和 pdftoppm 可用。')
     raise ValueError('找不到本机转换工具 ' + name)
 
 class Handler(SimpleHTTPRequestHandler):
